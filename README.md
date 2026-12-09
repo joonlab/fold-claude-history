@@ -118,12 +118,12 @@ cp config.example.json config.json      # machine · peers · send 를 채운다
 |---|---|
 | `machine` | 이 맥의 이름. 앱과 맞춰 `home` 또는 `laptop` |
 | `peers` | 상대 맥 에이전트 주소. 키는 **이 맥의** `machine` 값이고 값은 상대 맥의 이름·URL 입니다(예시 파일 참고). 이어가기 전에 «상대 cmux 에서 이미 돌고 있나»를 직접 묻는 데 씁니다 |
-| `send` | `off`(기본)면 이어가기를 막습니다. 켜려면 `on` |
+| `send` | `off`(기본)면 이어가기를 막습니다. 켜려면 `on`. 다른 값은 `off` 로 봅니다 |
 | `hand_lib` | 선택. 세션 소유 기록(사이드카)을 읽는 제 개인 스크립트용 자리입니다. 비워 두면 그 검사만 건너뜁니다 |
 
 환경변수 `CMR_MACHINE` · `CMR_SEND` · `CMR_PEER_URL` · `CMR_HAND_LIB` · `CMR_CLAUDE_DIR` · `CMR_HISTORY_URL` 이 있으면 설정 파일보다 우선합니다.
 
-에이전트에는 인증이 없습니다. **127.0.0.1 에만 띄우고**, 폰에서는 tailnet 같은 내 기기끼리의 망으로만 닿게 해 주세요.
+에이전트에는 인증이 없습니다. **127.0.0.1 에만 띄우고**, 폰에서는 tailnet 같은 내 기기끼리의 망으로만 닿게 해 주세요. 자세한 내용은 아래 «보안 모델»에 있습니다.
 
 ```bash
 tailscale serve --bg --https=8797 http://127.0.0.1:7797
@@ -161,6 +161,31 @@ cd agent && .venv/bin/pip install pytest httpx && .venv/bin/python -m pytest tes
 ```bash
 scripts/check-shared.sh ../cmux-mobile-remote   # 어긋난 파일이 있으면 diff 를 보여 주고 1 로 끝난다
 ```
+
+## 보안 모델
+
+에이전트에는 로그인이 없습니다. 누가 붙을 수 있는지는 네트워크로 정합니다. 아래 네 가지를 함께 지켜야 안전합니다.
+
+### tailnet 을 믿는다
+
+에이전트는 요청을 보낸 사람이 누구인지 확인하지 않습니다. 내 Tailscale tailnet 에 들어온 기기라면 모두 같은 권한을 가진다고 봅니다. 그 기기는 이 맥의 Claude Code 대화 기록 전부(사람이 친 말, Claude 의 답, 도구 출력)를 읽을 수 있습니다. 대화에 비밀값을 붙여 넣은 적이 있다면 그것도 보입니다. tailnet 을 남과 나눠 쓴다면 Tailscale ACL 로 이 맥의 8797 포트를 내 기기에만 열어 두세요.
+
+### 127.0.0.1 에만 바인딩한다
+
+에이전트(7797)는 `127.0.0.1` 에만 띄웁니다(`agent/ecosystem.config.js` 와 위 «설치와 설정»의 명령이 그렇게 되어 있습니다). 이러면 같은 와이파이에 있는 다른 기기도 직접 붙을 수 없습니다. `--host 0.0.0.0` 으로 띄우면 카페나 회사 LAN 의 누구나 인증 없이 대화 기록을 읽을 수 있으니 그렇게 하지 마세요. 에이전트가 부르는 웹 기록 서버(`CMR_HISTORY_URL`, 기본 `http://127.0.0.1:8080`)도 같은 이유로 이 맥 안에만 두세요.
+
+### tailscale serve 로 HTTPS 만 내보낸다
+
+폰은 `tailscale serve --https=8797` 이 만든 HTTPS 주소(MagicDNS 이름)로만 들어옵니다. 인증서는 Tailscale 이 발급하고, 바깥 인터넷에는 열리지 않습니다. `tailscale funnel` 은 공개 인터넷에 여는 명령이라 이 에이전트에는 쓰면 안 됩니다.
+
+### 쓰기와 allowlist
+
+이 에이전트의 쓰기는 두 가지뿐입니다.
+
+- **북마크**: 세션 하나에 켜고 끄는 표시만 남깁니다. 늘 열려 있습니다.
+- **이어가기**: 이 맥의 cmux 에 새 워크스페이스를 만들고 `claude --resume <세션>` 을 실행합니다. 요청에 `skipPermissions` 를 실으면 `--dangerously-skip-permissions` 가 붙습니다(앱에는 이 선택지가 없지만 API 는 받습니다). `send` 가 `on` 일 때만 됩니다. `on` 이면 tailnet 의 어느 기기든 그렇게 할 수 있다는 뜻입니다.
+
+[cmux-mobile-remote](https://github.com/joonlab/cmux-mobile-remote) 에이전트에는 허용한 탭에만 쓰게 하는 `allowlist` 모드가 있지만, 이 에이전트에는 없습니다. 그래서 `send` 에 `allowlist` 나 다른 값을 적으면 `off` 로 보고 이어가기를 막습니다. 이어가기는 모두 `agent/data/audit.jsonl` 에 남습니다.
 
 ## 알려진 한계
 
