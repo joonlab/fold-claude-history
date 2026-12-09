@@ -167,8 +167,7 @@ private fun Controls(st: AppState, active: Boolean, modifier: Modifier) {
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Box(Modifier.weight(1f)) {
-                if (cv != null) FindBar(cv.find ?: "", { cv.find = it; cv.findAt = 0 }, cv.findN, cv.findAt,
-                    onPrev = { cv.jump(cv.findAt - 1) }, onNext = { cv.jump(cv.findAt + 1) }, onClose = { cv.find = null })
+                if (cv != null) FindBar(cv)
                 else SearchField(st, big = false)
             }
             if (cv != null) {
@@ -197,6 +196,8 @@ private fun Controls(st: AppState, active: Boolean, modifier: Modifier) {
             Chip("폴더", on = st.folder != null, icon = "folder") { st.sheet = "folders" }
             Chip("태그", on = st.tags.isNotEmpty(), icon = "tag") { st.sheet = "tags" }
             if (st.filtered) Chip("모두", icon = "x") { st.clearFilters() }
+            // 테이블톱엔 당겨서 새로 고침·MachineLine 이 없다 — 목록을 다시 받을 길을 여기 둔다
+            Chip(if (st.loading) "받는 중…" else "새로", on = st.loadErr != null, icon = "refresh") { scope.launch { st.refresh() } }
         }
         // 고른 세션이 화면 밖이면 보이게 — 칸이 다시 들어올 때도 같은 자리로
         LaunchedEffect(sid, items.size) {

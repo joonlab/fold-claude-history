@@ -42,6 +42,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kr.joonlab.core.CoreTheme
 import kr.joonlab.core.SplitPane
+import kr.joonlab.core.ThemeMode
 import kr.joonlab.core.WIDE
 import kr.joonlab.core.rememberPaneState
 
@@ -55,6 +56,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         if (savedInstanceState == null) link.value = linkSid(intent?.data)
+        // 저장된 테마를 첫 프레임 전에 — CoreTheme 은 첫 컴포지션 뒤에 읽어서, 다크폰에선 다크로 한 번 그렸다가 라이트로 번쩍였다
+        ThemeMode.mode = getSharedPreferences("ui", MODE_PRIVATE).getString("theme", "light") ?: "light"
         setContent { CoreTheme(H, defaultMode = "light") { App(resumed.value, link.value) { link.value = null } } }   // 웹 뷰어 기본과 같게
     }
 
@@ -75,17 +78,29 @@ private const val FOLD = 120f
 fun App(active: Boolean, link: String? = null, onLinkDone: () -> Unit = {}) {
     val ctx = LocalContext.current
     val st = remember { AppState(ctx.applicationContext) }
+    val rootScope = rememberCoroutineScope()
     // 관제실에서 온 세션 — 그 대화를 바로 연다(커버면 대화 화면으로, 나란히 보기는 닫는다)
     LaunchedEffect(link) {
         val sid = link ?: return@LaunchedEffect
         st.sel2 = null; st.sheet = null; st.sel = sid; st.coverDetail = true; st.tableFolded = false
+        // 방금 생긴 세션이면 목록에 아직 없다(제목·북마크·이어가기가 빠짐) → 목록을 다시 받는다.
+        // onLinkDone 이 이 효과를 다시 시작시키므로 받기는 뿌리 스코프에서
+        if (st.index != null && st.sess(sid) == null) rootScope.launch { st.refresh() }
         onLinkDone()
     }
     LaunchedEffect(Unit) { st.loadCache(); st.refresh() }
     LaunchedEffect(active) { while (active) { st.pollLive(); delay(5000) } }
+    // 화면에 돌아올 때 목록이 30초 넘게 묵었으면 다시 받고, 켜져 있는 동안은 2분마다 ETag 로 확인(304 면 싸다).
+    // singleTask + configChanges 라 액티비티가 며칠씩 살아서, 처음 한 번만 받으면 그 사이 생긴 세션이 계속 빠졌다
+    LaunchedEffect(active) {
+        if (!active) return@LaunchedEffect
+        if (st.index?.let { System.currentTimeMillis() - it.fetchedAt > 30_000 } == true) st.refresh()
+        while (true) { delay(120_000); st.refresh() }
+    }
     LaunchedEffect(st.toast) { if (st.toast != null) { delay(2600); st.toast = null } }
 
-    BackHandler(enabled = st.sheet != null || st.sel2 != null) {
+    // 나란히 보기(sel2)는 펼침 가로에서만 보인다 — 다른 자세에선 보이지 않는 칸을 닫느라 «뒤로»를 한 번 먹지 않게
+    BackHandler(enabled = st.sheet != null || (st.sel2 != null && st.posture == "land")) {
         if (st.sheet != null) st.sheet = null else st.sel2 = null
     }
 
@@ -161,7 +176,7 @@ private fun Cover(st: AppState, active: Boolean) {
                 val cv = st.conv(sid)
                 val s = st.sess(sid)
                 Tab("menu", "목록") { st.coverDetail = false }
-                Tab("search", "대화 찾기", on = cv.find != null) { cv.find = if (cv.find == null) "" else null }
+                Tab("search", "대화 찾기", on = cv.find != null) { cv.changeFind(if (cv.find == null) "" else null) }
                 Tab("bookmark", "북마크", on = s?.bookmarked == true) { scope.launch { st.toggleBookmark(sid) } }
                 Tab("arrow-down", "맨 아래") {
                     cv.follow = true; cv.unseen = 0

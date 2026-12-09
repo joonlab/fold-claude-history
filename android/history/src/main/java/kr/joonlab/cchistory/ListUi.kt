@@ -93,10 +93,13 @@ fun LiveLink(st: AppState, live: LiveRow, text: String) {
     LiveBadge(text, onClick = if (st.ctl) ({ Ctl.openTab(ctx, live) }) else null)
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun IconBtn(icon: String, desc: String, on: Boolean = false, size: Dp = 40.dp, tint: Color? = null, onClick: () -> Unit) {
+fun IconBtn(icon: String, desc: String, on: Boolean = false, size: Dp = 40.dp, tint: Color? = null, onLong: (() -> Unit)? = null,
+            onClick: () -> Unit) {
     Box(Modifier.size(size).background(if (on) H.accentTint else H.panel2, RoundedCornerShape(10.dp))
-        .border(1.dp, if (on) H.accent else H.panel2, RoundedCornerShape(10.dp)).clickable(onClick = onClick),
+        .border(1.dp, if (on) H.accent else H.panel2, RoundedCornerShape(10.dp))
+        .then(if (onLong != null) Modifier.combinedClickable(onClick = onClick, onLongClick = onLong) else Modifier.clickable(onClick = onClick)),
         contentAlignment = Alignment.Center) {
         Hi(icon, tint ?: if (on) H.accent else H.text, 18.dp)
     }
@@ -114,8 +117,19 @@ fun Brand(st: AppState, big: Boolean) {
         Hi("chat", H.accent, if (big) 24.dp else 20.dp)
         Text("Claude Code", color = H.text, fontSize = if (big) 19.sp else 16.sp, fontWeight = FontWeight.Bold,
             modifier = Modifier.weight(1f), maxLines = 1)
-        IconBtn(if (ThemeMode.dark) "sun" else "moon", "테마", size = if (big) 44.dp else 36.dp) { ThemeMode.cycle(ctx) }
+        // 누르면 지금 보이는 것의 반대(라이트↔다크) — 셋을 돌면 «폰 설정 따름»으로 갈 때 화면이 안 바뀌는 탭이 생겼다.
+        // 길게 누르면 폰 설정 따름(그동안은 버튼이 강조된다)
+        IconBtn(if (ThemeMode.dark) "sun" else "moon", "테마", on = ThemeMode.mode == "system", size = if (big) 44.dp else 36.dp,
+            onLong = { setTheme(ctx, "system"); st.toast = "테마: 폰 설정 따름" to false }) {
+            setTheme(ctx, if (ThemeMode.dark) "light" else "dark")
+        }
     }
+}
+
+/** 테마 저장 — CoreTheme 이 읽는 것과 같은 prefs("ui")의 "theme". */
+private fun setTheme(ctx: android.content.Context, m: String) {
+    ThemeMode.mode = m
+    ctx.getSharedPreferences("ui", android.content.Context.MODE_PRIVATE).edit().putString("theme", m).apply()
 }
 
 /** «홈맥에서 읽음 · 인덱스 2분 전 · 실행 중 3» — 어느 맥의 몇 분 전 인덱스인지 늘 드러낸다(D2). */
@@ -138,6 +152,9 @@ fun MachineLine(st: AppState) {
     }
     if (ix != null && st.loadErr != null)
         Text("연결 안 됨 — ${st.loadErr}", color = H.danger, fontSize = 11.sp, maxLines = 2)
+    // 에이전트 경고(예: 뷰어 :8080 갱신 실패 — 목록이 옛것일 수 있다)
+    if (ix?.warning != null && st.loadErr == null)
+        Text("⚠ ${ix.warning}", color = H.gold, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
 }
 
 @Composable
@@ -150,7 +167,12 @@ fun SearchField(st: AppState, big: Boolean) {
         Hi("search", H.dim, 17.dp)
         Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
             if (st.query.isEmpty()) Text("세션 검색… (엔터 = 본문 ${modeLabel(st.mode)})", color = H.muted, fontSize = 15.sp, maxLines = 1)
-            BasicTextField(st.query, { v -> st.query = v; if (v.trim() != st.hitsFor) { st.hits = null; st.searchErr = null } },
+            BasicTextField(st.query, { v ->
+                    st.query = v
+                    if (v.trim() != st.hitsFor) { st.hits = null; st.searchErr = null }
+                    // 찾는 중에 검색어를 다르게 고치면 그 검색은 버린다(늦게 온 옛 결과가 덮지 않게)
+                    if (st.searching && v.trim() != st.searchingFor) st.cancelSearch()
+                },
                 singleLine = true, cursorBrush = SolidColor(H.accent),
                 textStyle = TextStyle(color = H.text, fontSize = 16.sp, fontFamily = Pretendard),   // 16 미만이면 폰이 확대한다
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
@@ -158,10 +180,14 @@ fun SearchField(st: AppState, big: Boolean) {
                 modifier = Modifier.fillMaxWidth())
         }
         if (st.searching) Text("찾는 중", color = H.dim, fontSize = 11.sp)
-        if (st.query.isNotEmpty()) Box(Modifier.size(36.dp).clickable { st.query = ""; st.hits = null; st.hitsFor = ""; st.searchErr = null },
+        if (st.query.isNotEmpty()) Box(Modifier.size(36.dp).clickable { st.cancelSearch(); st.query = ""; st.hits = null; st.hitsFor = ""; st.searchErr = null },
             contentAlignment = Alignment.Center) { Hi("x", H.dim, 16.dp) }
     }
     st.searchErr?.let { Text(it, color = H.danger, fontSize = 11.5.sp) }
+    // 서버가 질의를 바꿔 찾았으면(유튜브 링크 → 영상 ID, 추적값 뗌) 그 사실을 한 줄로
+    if (st.hits != null && st.hitsFor == st.query.trim()) st.hitNotes.forEach { n ->
+        Text("ⓘ ${n.why}", color = H.dim, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -183,6 +209,15 @@ fun FilterChips(st: AppState, folderChip: Boolean, wrap: Boolean) {
         Chip("cmux 열림", on = st.onlyLive) { st.onlyLive = !st.onlyLive }
         Chip(modeLabel(st.mode), icon = "search") {
             st.mode = when (st.mode) { "hybrid" -> "keyword"; "keyword" -> "semantic"; else -> "hybrid" }
+            if (st.hits != null) scope.launch { st.search(st.hitsFor) }
+        }
+        // 본문 검색 범위(웹 v2 와 같다) — 내가 친 프롬프트만 · Claude 가 실행한 명령·경로까지(기본 끔). 바꾸면 결과가 있을 때 다시 찾는다
+        Chip("내 프롬프트만", on = st.searchScope == "user", icon = "chat") {
+            st.toggleUserOnly()
+            if (st.hits != null) scope.launch { st.search(st.hitsFor) }
+        }
+        Chip("명령 포함", on = st.searchCmd, icon = "terminal") {
+            st.toggleCmd()
             if (st.hits != null) scope.launch { st.search(st.hitsFor) }
         }
         if (st.filtered) Chip("초기화", icon = "x") { st.clearFilters() }
@@ -256,8 +291,9 @@ fun SessionList(st: AppState, modifier: Modifier = Modifier, onOpen: (String) ->
             return@PullToRefreshBox
         }
         LazyColumn(Modifier.fillMaxSize(), state = st.listScroll) {
+            // 본문 검색을 기다리는 동안은 «없다»고 하지 않는다 — 결과가 오기 전 로컬 0건과 구별되게
             if (rows.isEmpty()) item {
-                Text("맞는 세션이 없습니다", color = H.dim, fontSize = 13.sp, modifier = Modifier.padding(24.dp))
+                Text(if (st.searching) "본문에서 찾는 중…" else "맞는 세션이 없습니다", color = H.dim, fontSize = 13.sp, modifier = Modifier.padding(24.dp))
             }
             rows.forEachIndexed { i, r ->
                 when (r) {
@@ -266,7 +302,7 @@ fun SessionList(st: AppState, modifier: Modifier = Modifier, onOpen: (String) ->
                             modifier = Modifier.fillMaxWidth().background(H.panel2).padding(horizontal = 16.dp, vertical = 8.dp))
                     }
                     is Row.Item -> item(key = r.s.sid) {
-                        SessionRow(st, r.s, r.snippet, selected = r.s.sid == st.sel || r.s.sid == st.sel2,
+                        SessionRow(st, r.s, r.snippet, selected = r.s.sid == st.sel || (r.s.sid == st.sel2 && st.posture == "land"),
                             onClick = { onOpen(r.s.sid) }, onLong = onOpen2?.let { f -> { f(r.s.sid) } })
                     }
                 }
@@ -300,7 +336,7 @@ fun SessionRow(st: AppState, s: Sess, snippet: String?, selected: Boolean, onCli
         }
         Text(s.title, color = H.text, fontSize = 14.sp, lineHeight = 19.sp,
             fontWeight = if (s.name != null) FontWeight.SemiBold else FontWeight.Normal, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        if (!snippet.isNullOrBlank()) Text(markSnippet(snippet, st.hitsFor), color = H.dim, fontSize = 12.sp, lineHeight = 17.sp,
+        if (!snippet.isNullOrBlank()) Text(markSnippet(snippet, st.hitTerms), color = H.dim, fontSize = 12.sp, lineHeight = 17.sp,
             maxLines = 2, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.drawBehind { drawRect(Color(0xFFE8B339), size = Size(2.dp.toPx(), size.height)) }.padding(start = 8.dp))
         if (s.tags.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -315,8 +351,8 @@ fun SessionRow(st: AppState, s: Sess, snippet: String?, selected: Boolean, onCli
     }
 }
 
-/** 스니펫의 ⟪…⟫(서버 강조) 또는 검색어를 형광으로. */
-fun markSnippet(s: String, q: String): AnnotatedString = buildAnnotatedString {
+/** 스니펫의 ⟪…⟫(서버 강조) 또는 서버가 해석한 단어들(terms — 따옴표 구·URL·여러 단어)을 형광으로. */
+fun markSnippet(s: String, terms: List<String>): AnnotatedString = buildAnnotatedString {
     val src = s.replace("\n", " ")
     val hl = SpanStyle(background = H.markBg, color = H.text)
     if (src.contains('⟪')) {
@@ -332,14 +368,20 @@ fun markSnippet(s: String, q: String): AnnotatedString = buildAnnotatedString {
         }
         return@buildAnnotatedString
     }
+    // 긴 단어 먼저(겹칠 때 «tailscale serve»가 «tailscale»보다 우선) · 대소문자 무시. 소문자로 길이가 바뀌는 글자가 있으면 강조를 접는다
     val lo = src.lowercase()
-    val qq = q.trim().lowercase()
+    val ts = termsLower(terms).distinct().sortedByDescending { it.length }
+    if (ts.isEmpty() || lo.length != src.length) { append(src); return@buildAnnotatedString }
     var i = 0
-    while (qq.isNotEmpty()) {
-        val a = lo.indexOf(qq, i)
-        if (a < 0) break
-        append(src.substring(i, a)); pushStyle(hl); append(src.substring(a, a + qq.length)); pop()
-        i = a + qq.length
+    while (i < src.length) {
+        var at = -1; var len = 0
+        for (t in ts) {
+            val a = lo.indexOf(t, i)
+            if (a >= 0 && (at < 0 || a < at || (a == at && t.length > len))) { at = a; len = t.length }
+        }
+        if (at < 0) break
+        append(src.substring(i, at)); pushStyle(hl); append(src.substring(at, at + len)); pop()
+        i = at + len
     }
     append(src.substring(i))
 }
