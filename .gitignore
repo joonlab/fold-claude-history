@@ -9,6 +9,12 @@ android/history/build/
 .idea/
 *.iml
 
+# iOS 빌드 산출물
+ios/**/build/
+ios/build/
+*.xcodeproj/xcuserdata/
+*.xcodeproj/project.xcworkspace/xcuserdata/
+
 # 개인 설정 — .example 만 커밋
 android/local.properties
 android/agent.properties
