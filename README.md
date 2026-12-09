@@ -1,6 +1,6 @@
 # Claude 기록 (fold-claude-history)
 
-두 맥에 쌓인 Claude Code 대화 기록을 갤럭시 Z 폴드8에서 찾고, 읽고, 맥에서 이어가게 하는 안드로이드 앱과 맥 쪽 에이전트입니다.
+두 맥에 쌓인 Claude Code 대화 기록을 갤럭시 Z 폴드8에서 찾고, 읽고, 맥에서 이어가게 하는 안드로이드 앱과 맥 쪽 에이전트입니다. 같은 기능의 iOS(iPhone·iPad) 판 소스도 `ios/History` 에 있습니다.
 
 > **English** — A native Jetpack Compose viewer for Claude Code session history, built for the Galaxy Z Fold8.
 > It reads sessions from one or two Macs through a small FastAPI agent, and lays itself out per posture (cover 1 pane, unfolded 2–3 panes, tabletop, book).
@@ -44,11 +44,11 @@
 ## 기능
 
 - **세션 목록**: 두 맥 중 먼저 닿는 쪽(기본은 `home`, 안 되면 `laptop`)의 기록 인덱스를 받습니다. gzip + ETag 로 받고, 바뀌지 않았으면 304 로 끝납니다. 폰에도 캐시해서 맥이 꺼져 있어도 마지막 목록은 보입니다. 제 기록 약 2,840개 기준으로 목록이 gzip 711KB, 다시 부를 때 304 응답이 19ms 였습니다.
-- **검색과 필터**: 제목·태그·설명은 앱 안에서 바로 거르고, 엔터를 누르면 맥의 기록 서버에 본문 검색(키워드·의미·하이브리드)을 보냅니다. 폴더·날짜·태그·북마크·«cmux 에 열려 있음» 필터가 있습니다.
+- **검색과 필터**: 제목·태그·설명은 앱 안에서 바로 거르고, 엔터를 누르면 맥의 기록 서버에 본문 검색(키워드·의미·하이브리드)을 보냅니다. 내 프롬프트만 찾기(`scope=user`), Claude 가 실행한 명령·다룬 경로까지 찾기(`cmd=1`)도 고를 수 있습니다. 폴더·날짜·태그·북마크·«cmux 에 열려 있음» 필터가 있습니다.
 - **대화 읽기**: 대화 파일을 뒤에서부터 40개씩 읽습니다. 마크다운(표·코드 포함)을 외부 라이브러리 없이 Compose 로 그리고, 도구 호출은 접어 둡니다. cmux 에서 살아 있는 세션은 4초마다 꼬리를 새로 읽는 따라보기, 대화 안 찾기, 글자 크기 조절이 있습니다.
 - **폴드 자세별 배치**: 커버 1칸 · 펼침 세로 2칸 · 펼침 가로 3칸 · 두 세션 나란히 · 테이블톱(위 대화 / 아래 찾기와 세션 카드) · 책. 칸 경계 레일을 눌러 접거나 끌어서 폭을 바꿉니다. 자세를 바꿔도 고른 세션·검색어·스크롤이 남습니다.
 - **살아 있음 배지**: 지금 맥의 cmux 에서 돌고 있는 세션에 «노트북 · 입력 대기» 같은 배지가 붙습니다(cmux 연동을 켠 경우).
-- **북마크**: 앱의 유일한 쓰기입니다. 맥의 `~/.claude/session-bookmarks.json` 에 저장해 웹 뷰어와 같이 씁니다.
+- **북마크**: 앱의 유일한 쓰기입니다. 맥의 `~/.claude/session-bookmarks.json` 에 저장해 웹 뷰어와 같이 씁니다. 끈 북마크는 끈 시각을 `session-bookmarks-off.json` 에 남겨, 동기화 도구가 만든 충돌 사본 때문에 다시 켜지지 않게 합니다.
 - **관제실 연동**: `cchistory://session/{sid}` 딥링크로 열리고, 제 관제실 앱(cmux 모바일 관제실, [허브](https://github.com/joonlab/android-mac-lab)에서 소개)이 깔려 있으면 «관제실»·«이어가기» 버튼이 보입니다. 이어가기는 맥을 고르면 그 맥의 cmux 새 워크스페이스에서 `claude --resume <sid>` 를 띄웁니다.
 
 ## 구조
@@ -73,7 +73,7 @@ flowchart LR
   H -- "cmuxremote:// 딥링크" --> R
   R -- "resume-check / resume" --> A1
   A1 --> C1
-  A1 -- "검색·사슬·인덱스 갱신" --> V1
+  A1 -- "검색·이어진 파일·인덱스 갱신" --> V1
   A1 -- "살아 있는 탭 · 새 워크스페이스" --> X1
   A1 -- "상대 맥에서 돌고 있나" --> A2
 ```
@@ -82,7 +82,8 @@ flowchart LR
 |---|---|
 | `android/history/` | 기록 앱(`kr.joonlab.cchistory`). 자세 판정 `Posture.kt`, 목록 `ListUi.kt`, 대화 `ConvUi.kt`, 상태 `State.kt`, API `Data.kt` |
 | `android/core/` | 연결(`Agent.kt`)·테마 주입·글자 크기·칸 레일·아이콘·마크다운·Pretendard |
-| `agent/history.py` | `/api/v1/history/*` — 목록·대화 페이지·사슬·검색·살아 있는 탭·북마크 |
+| `ios/History/` | 같은 앱의 iOS 판(SwiftUI). 빌드·구조는 [ios/History/README.md](ios/History/README.md) |
+| `agent/history.py` | `/api/v1/history/*` — 목록·대화 페이지·이어진 파일 목록(chain)·검색·살아 있는 탭·북마크 |
 | `agent/transcript.py` | 대화 `.jsonl` 을 뒤에서부터 청크로 읽어 채팅 항목으로 |
 | `agent/resume.py` | 이어가기 판정(이미 여기서 도는가 · 다른 맥에서 도는가 · 작업 폴더가 있는가) |
 | `agent/server.py` | 위를 묶는 최소 FastAPI 서버 |
@@ -94,7 +95,7 @@ flowchart LR
 
 - Galaxy Z Fold 계열 또는 Android 11(API 30) 이상 기기. 폴드가 아니어도 뜨지만 자세별 배치는 폴더블에서만 의미가 있습니다.
 - 맥 1~2대: Python 3.10+, Claude Code 기록(`~/.claude/projects`)
-- 맥의 웹 기록 서버(`:8080`)와 `~/.claude/sessions-index.json` — 저는 Claude Code 기록 뷰어(`history-server.py`)를 씁니다. 에이전트는 이 서버에 검색·인덱스 갱신·세션 사슬을 **부르기만** 합니다. 이 서버는 이 저장소에 들어 있지 않습니다.
+- 맥의 웹 기록 서버(`:8080`)와 `~/.claude/sessions-index.json` — 저는 Claude Code 기록 뷰어(`history-server.py`)를 씁니다. 에이전트는 이 서버에 검색·인덱스 갱신·이어진 파일 목록(chain)을 **부르기만** 합니다. 이 서버는 이 저장소에 들어 있지 않습니다.
 - 폰에서 맥에 닿는 HTTPS 경로. 저는 Tailscale 의 `tailscale serve` 를 씁니다.
 - (선택) [cmux](https://github.com/manaflow-ai/cmux) + [cmux-state-dashboard](https://github.com/joonlab/cmux-state-dashboard) — «살아 있음» 배지와 이어가기에 필요합니다.
 - 빌드: JDK 21, Android SDK 36, AGP 9.4.1, Kotlin(Compose 플러그인) 2.4.20
@@ -148,20 +149,21 @@ cp agent.properties.example agent.properties   # 두 맥의 HTTPS 주소를 채�
 ### 테스트
 
 ```bash
-cd agent && .venv/bin/pip install pytest && .venv/bin/python -m pytest tests
+cd agent && .venv/bin/pip install pytest httpx && .venv/bin/python -m pytest tests
 ```
 
-에이전트 테스트는 임시 폴더를 가짜 `~/.claude` 로 쓰고, 진짜 기록은 읽지 않습니다(기록 API 10건, 이어가기 판정 5건).
+에이전트 테스트는 임시 폴더를 가짜 `~/.claude` 로 쓰고, 진짜 기록은 읽지 않습니다(기록 API·북마크·검색 인자, 대화 변환, 이어가기 판정). `httpx` 는 검색 인자 테스트의 TestClient 가 씁니다.
 
 ## 알려진 한계
 
 - **혼자 쓰려고 만든 도구입니다.** 두 맥 이름이 `home`·`laptop` 으로 고정돼 있고, 맥의 웹 기록 서버(`:8080`)가 있어야 검색·인덱스 갱신이 됩니다. 그 서버는 이 저장소에 없습니다.
 - 읽기 전용입니다. 폰에서 쓰는 건 북마크 하나뿐이고, 이름·태그·폴더 편집은 맥의 웹 뷰어에서 합니다.
-- 권한 요청·질문으로 막힌 세션을 폰 알림으로 알려 주는 기능은 아직 없습니다.
+- 이 앱에는 알림이 없습니다. 권한 요청·질문을 기다리는 세션의 알림은 관제실 앱([cmux-mobile-remote](https://github.com/joonlab/cmux-mobile-remote))이 맡습니다.
 - 목록의 «진행 중» 표시는 맥이 인덱스를 새로 만들 때까지 남아 있을 수 있습니다.
-- 압축으로 이어진 세션은 사슬의 끝 파일만 읽히는 경로가 남아 있습니다.
+- 압축으로 이어진 세션을 마지막 파일만 읽는 경로가 한 곳 남아 있습니다.
 - 테이블톱 자세의 «관제실»·«이어가기» 버튼은 빌드로만 확인했고 폰에서 눌러 보지는 않았습니다. 이어가기는 노트북에서 실측했고, 홈맥에서 실제로 되살리는 경로는 차단 쪽만 확인했습니다.
 - 다크 테마에서 토스트 대비와 accent 대비가 낮다는 점검 결과가 있고, 아직 고치지 않았습니다.
+- iOS 판은 이 저장소에서 시뮬레이터 빌드까지만 확인했습니다. 폴드의 반접힘 자세(테이블톱·책)는 iPad 에 없어 창 폭으로 한·두·세 칸만 나눕니다.
 - 에이전트에 인증이 없습니다. 공개 인터넷에 열면 안 됩니다.
 
 ## 만든 과정
