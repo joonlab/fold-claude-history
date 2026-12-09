@@ -13,7 +13,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import resume  # noqa: E402
 
 S = "aaaaaaaa-1111-2222-3333-444444444444"
-PROJ = os.path.join(TMP, "projects", "-Users-demo")
+PROJ = os.path.join(TMP, "projects", "-Users-me")
 
 
 def fake_hand(me="laptop", local=True, remote=True):
@@ -34,15 +34,28 @@ def side(owner):
 def test_cwd_first_and_nfc():
     os.makedirs(PROJ, exist_ok=True)
     p = os.path.join(PROJ, S + ".jsonl")
-    nfd = unicodedata.normalize("NFD", "/Users/demo/Desktop/10_프로젝트")
+    nfd = unicodedata.normalize("NFD", "/Users/me/Desktop/프로젝트")
     with open(p, "w", encoding="utf-8") as f:
         f.write(json.dumps({"type": "summary"}) + "\n")
         f.write("{깨진 줄 \"cwd\"\n")                                  # 해석 안 되는 줄은 건너뛴다
         f.write(json.dumps({"type": "user", "cwd": nfd}, ensure_ascii=False) + "\n")
         f.write(json.dumps({"type": "user", "cwd": "/tmp/later"}) + "\n")
     got = resume.session_cwd(p)
-    assert got == unicodedata.normalize("NFC", "/Users/demo/Desktop/10_프로젝트"), got
+    assert got == unicodedata.normalize("NFC", "/Users/me/Desktop/프로젝트"), got
     assert resume.session_cwd(os.path.join(PROJ, "없음.jsonl")) is None
+
+
+def test_session_path_guards():
+    os.makedirs(PROJ, exist_ok=True)
+    open(os.path.join(PROJ, S + ".jsonl"), "a").close()
+    assert resume.session_path(S).endswith(S + ".jsonl")
+    for bad, exc in (("../etc", ValueError), ("", ValueError), ("dddddddd-1111-2222-3333-444444444444", LookupError)):
+        try:
+            resume.session_path(bad)
+        except exc:
+            pass
+        else:
+            raise AssertionError(bad)
 
 
 def test_owner_none_when_no_sidecar_or_owner():

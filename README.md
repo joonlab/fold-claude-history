@@ -154,6 +154,14 @@ cd agent && .venv/bin/pip install pytest httpx && .venv/bin/python -m pytest tes
 
 에이전트 테스트는 임시 폴더를 가짜 `~/.claude` 로 쓰고, 진짜 기록은 읽지 않습니다(기록 API·북마크·검색 인자, 대화 변환, 이어가기 판정). `httpx` 는 검색 인자 테스트의 TestClient 가 씁니다.
 
+#### 관제실과 나눠 쓰는 코드
+
+대화 읽기(`agent/transcript.py`·`agent/textclean.py`), 이어가기 판정(`agent/resume.py`), 안드로이드 `core` 모듈 일부는 [cmux-mobile-remote](https://github.com/joonlab/cmux-mobile-remote) 와 같은 파일입니다. 목록은 `scripts/shared-files.txt` 에 있습니다. 두 저장소는 가상 세션 표본 `fixtures/shared/` 와 그 기대값도 똑같이 가지고, `agent/tests/test_shared_fixtures.py` 가 각자의 파서로 같은 값을 내는지 봅니다. 안드로이드 `core/Agent.kt` 는 `BuildConfig.CMR_MACHINES` 하나만 읽고, 이 저장소의 `core/build.gradle.kts` 가 `agent.properties` 의 두 맥을 그 형식으로 바꿔 넣습니다.
+
+```bash
+scripts/check-shared.sh ../cmux-mobile-remote   # 어긋난 파일이 있으면 diff 를 보여 주고 1 로 끝난다
+```
+
 ## 알려진 한계
 
 - **혼자 쓰려고 만든 도구입니다.** 두 맥 이름이 `home`·`laptop` 으로 고정돼 있고, 맥의 웹 기록 서버(`:8080`)가 있어야 검색·인덱스 갱신이 됩니다. 그 서버는 이 저장소에 없습니다.
