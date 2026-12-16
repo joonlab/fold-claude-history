@@ -11,7 +11,7 @@ plugins {
 // 예시는 android/agent.properties.example. 값이 비어 있는 맥은 앱 목록에서 빠진다.
 val agentProps = Properties().apply {
     val f = rootProject.file("agent.properties")
-    if (f.isFile) f.inputStream().use { load(it) }
+    if (f.isFile) f.reader(Charsets.UTF_8).use { load(it) }
 }
 
 fun agentValue(key: String, fallback: String = ""): String {
