@@ -43,6 +43,7 @@ SIDE_FILES = {                       # 인덱스에 합칠 부속 파일 — ETa
     "descriptions": "session-descriptions.json",
     "collections": "session-collections.json",
     "bookmarks": "session-bookmarks.json",
+    "bookmarks_off": "session-bookmarks-off.json",   # 해제 묘비 {sid: 해제한 시각} — 충돌 사본에서 되살아나지 않게
 }
 _SID = re.compile(r"^[0-9a-fA-F-]{8,64}$")
 
@@ -153,19 +154,52 @@ def _fix_mojibake(s):
     return s if "\ufffd" in fixed else fixed
 
 
+def _bookmarks_off():
+    """해제 묘비 {sid: 해제한 시각}. 묘비 파일의 충돌 사본도 합친다(늦은 시각이 이긴다)."""
+    out = {}
+    paths = [os.path.join(CLAUDE_DIR, SIDE_FILES["bookmarks_off"])]
+    paths += glob.glob(os.path.join(CLAUDE_DIR, "session-bookmarks-off.sync-conflict-*.json"))
+    for p in paths:
+        try:
+            with open(p, encoding="utf-8") as f:
+                for k, v in (json.load(f) or {}).items():
+                    if isinstance(v, (int, float)) and v > out.get(k, 0):
+                        out[k] = v
+        except (OSError, ValueError, AttributeError):
+            continue
+    return out
+
+
 def bookmarks():
-    """북마크 = {sid: 표시한 시각}. Syncthing 충돌 사본이 있으면 합집합으로 읽는다(원본은 건드리지 않는다)."""
+    """북마크 = {sid: 표시한 시각}. Syncthing 충돌 사본이 있으면 합집합으로 읽는다(원본·사본 파일은 건드리지 않는다).
+
+    ⚠️ 합집합만 하면 해제가 영구히 안 먹는다 — 원본에서 지워도 사본에 남은 sid 가 다시 살아난다(감사 agent-api-6).
+    그래서 해제할 때 묘비(session-bookmarks-off.json)를 남기고, **사본에서만 온** sid 는 묘비가 그 켠 시각보다
+    늦으면 뺀다. 원본에 있는 sid 는 묘비와 무관하게 켜진 것이다 — 웹 뷰어(:8080)가 다시 켜면 원본에 쓰기 때문이다."""
     out = _load(SIDE_FILES["bookmarks"], {})
     if not isinstance(out, dict):
         out = {}
+    off = _bookmarks_off()
     for p in glob.glob(os.path.join(CLAUDE_DIR, "session-bookmarks.sync-conflict-*.json")):
         try:
             with open(p, encoding="utf-8") as f:
                 for k, v in (json.load(f) or {}).items():
-                    out.setdefault(k, v)
+                    if k in out:
+                        continue
+                    ts = v if isinstance(v, (int, float)) else 0
+                    if k in off and off[k] >= ts:
+                        continue          # 이 사본이 생긴 뒤에 해제했다
+                    out[k] = v
         except (OSError, ValueError, AttributeError):
             continue
     return out
+
+
+def _write_json(name, obj):
+    tmp = os.path.join(CLAUDE_DIR, f"tmp-{name}.tmp")   # .stignore 의 /tmp*.tmp — 반쯤 쓴 파일을 Syncthing 이 나르지 않게
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(obj, f, ensure_ascii=False, indent=1)
+    os.replace(tmp, os.path.join(CLAUDE_DIR, name))
 
 
 def build_index():
@@ -299,10 +333,15 @@ def chain(sid: str):
 
 
 @router.get("/search")
-def search(q: str, scope: str = "content", mode: str = "keyword", limit: int = Query(200, ge=1, le=2000)):
-    if scope not in ("content", "deep") or mode not in ("keyword", "semantic", "hybrid"):
-        raise HTTPException(400, "scope=content|deep · mode=keyword|semantic|hybrid")
-    qs = urllib.parse.urlencode({"q": q, "scope": scope, "mode": mode, "limit": limit})
+def search(q: str, scope: str = "content", mode: str = "keyword", limit: int = Query(200, ge=1, le=5000),
+           cmd: int = Query(0, ge=0, le=1), per_term: int = Query(0, ge=0, le=1)):
+    """history-server(:8080) /api/search 중계 — 검색 스키마 v2(2026-10-04)의 인자를 그대로 넘긴다.
+    scope=user(사람이 친 말만) · cmd=1(Claude 가 실행한 명령·다룬 경로 포함) · per_term=1(단어별 적중 termHits).
+    limit 상한은 :8080 과 같은 5000. 응답(terms·notes·termHits 등)은 손대지 않고 넘긴다."""
+    if scope not in ("content", "user", "deep") or mode not in ("keyword", "semantic", "hybrid"):
+        raise HTTPException(400, "scope=content|user|deep · mode=keyword|semantic|hybrid")
+    qs = urllib.parse.urlencode({"q": q, "scope": scope, "mode": mode, "limit": limit,
+                                 "cmd": cmd, "per_term": per_term})
     try:
         d = _viewer(f"/api/search?{qs}", timeout=30)
     except urllib.error.HTTPError as e:
@@ -342,18 +381,22 @@ def set_bookmark(body: BookmarkBody):
     """기록 앱의 **유일한 쓰기**(D4-b). 불리언 하나라 두 맥 충돌이 나도 피해가 작다 — 읽을 때 합집합."""
     if not _SID.match(body.sessionId):
         raise HTTPException(400, "세션 id 형식이 아닙니다")
-    path = os.path.join(CLAUDE_DIR, SIDE_FILES["bookmarks"])
     with _bm_lock:
         cur = _load(SIDE_FILES["bookmarks"], {})
         if not isinstance(cur, dict):
             cur = {}
+        off = _load(SIDE_FILES["bookmarks_off"], {})
+        if not isinstance(off, dict):
+            off = {}
         if body.on:
             cur[body.sessionId] = cur.get(body.sessionId) or time.time()
+            had_off = off.pop(body.sessionId, None) is not None
         else:
             cur.pop(body.sessionId, None)
-        tmp = os.path.join(CLAUDE_DIR, "tmp-session-bookmarks.tmp")   # .stignore 의 /tmp*.tmp — 반쯤 쓴 파일을 Syncthing 이 나르지 않게
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(cur, f, ensure_ascii=False, indent=1)
-        os.replace(tmp, path)
+            off[body.sessionId] = time.time()      # 충돌 사본에 남은 같은 sid 가 되살아나지 않게(bookmarks() 참고)
+            had_off = True
+        _write_json(SIDE_FILES["bookmarks"], cur)
+        if had_off:
+            _write_json(SIDE_FILES["bookmarks_off"], off)
     _audit(kind="bookmark", session=body.sessionId, on=body.on, ok=True)
     return {**_meta(), "ok": True, "sessionId": body.sessionId, "on": body.on}

@@ -9,6 +9,12 @@ android/history/build/
 .idea/
 *.iml
 
+# iOS 빌드 산출물
+ios/**/build/
+ios/build/
+*.xcodeproj/xcuserdata/
+*.xcodeproj/project.xcworkspace/xcuserdata/
+
 # 개인 설정 — .example 만 커밋
 android/local.properties
 android/agent.properties
@@ -20,6 +26,8 @@ agent/data/
 agent/.venv/
 *.log
 *.jsonl
+# 손으로 만든 가상 세션 표본만 예외(실제 기록은 올리지 않는다)
+!fixtures/shared/**/*.jsonl
 __pycache__/
 *.pyc
 .pytest_cache/

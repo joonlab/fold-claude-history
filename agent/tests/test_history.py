@@ -1,4 +1,5 @@
 """기록 API(history.py) — 임시 ~/.claude 로만 돈다. 진짜 ~/.claude 는 읽지도 쓰지도 않는다."""
+import glob
 import json
 import os
 import sys
@@ -170,3 +171,56 @@ def test_wanted_keeps_assistant_lines_whose_message_key_comes_first():
     side = b'{"parentUuid":"p","isSidechain":true,"type":"user","message":{"role":"user","content":"q"}}'
     assert transcript._wanted(asst) and transcript._wanted(user)
     assert not transcript._wanted(prog) and not transcript._wanted(side)
+
+
+def test_search_relays_v2_params(monkeypatch):
+    # agent-api-1: scope=user·cmd·per_term 통과, limit 상한 5000
+    seen = []
+    monkeypatch.setattr(history, "_viewer", lambda path, **kw: seen.append(path) or {"results": [], "termHits": {"a": 1}})
+    history.set_context(lambda: {}, lambda **kw: None, lambda: {"tabs": []})
+    d = history.search("cmux mobile", scope="user", mode="keyword", limit=5000, cmd=1, per_term=1)
+    assert d["termHits"] == {"a": 1}
+    import urllib.parse as up
+    qs = dict(up.parse_qsl(seen[0].split("?", 1)[1]))
+    assert qs == {"q": "cmux mobile", "scope": "user", "mode": "keyword", "limit": "5000", "cmd": "1", "per_term": "1"}
+    try:
+        history.search("x", scope="bogus", mode="keyword", limit=10, cmd=0, per_term=0)
+        raise AssertionError("bogus scope 통과")
+    except HTTPException as e:
+        assert e.status_code == 400
+
+
+def test_search_limit_bound_via_http():
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    app = FastAPI()
+    app.include_router(history.router)
+    c = TestClient(app)
+    assert c.get("/api/v1/history/search", params={"q": "x", "limit": 5001}).status_code == 422
+    assert c.get("/api/v1/history/search", params={"q": "x", "cmd": 2}).status_code == 422
+
+
+def test_bookmark_off_survives_conflict_copy():
+    # agent-api-6: 충돌 사본에 남은 sid 가 해제 뒤 되살아나지 않는다
+    setup()
+    for p in glob.glob(os.path.join(TMP, "session-bookmarks*")):
+        os.replace(p, p + ".old")                                # 이전 테스트 흔적은 비켜 둔다
+    history.set_context(lambda: {}, lambda **kw: None, lambda: {"tabs": []})
+    w("session-bookmarks.json", {A: 100.0})
+    w("session-bookmarks.sync-conflict-20261004-1.json", {A: 100.0, B: 200.0})
+    assert set(history.bookmarks()) == {A, B}
+    history.set_bookmark(history.BookmarkBody(sessionId=B, on=False))
+    history.set_bookmark(history.BookmarkBody(sessionId=A, on=False))
+    assert history.bookmarks() == {}
+    # 다른 맥이 해제보다 **늦게** 켠 사본은 이긴다
+    w("session-bookmarks.sync-conflict-20261004-2.json", {B: 4_000_000_000.0})
+    assert set(history.bookmarks()) == {B}
+    # 다시 켜면 묘비가 지워지고 원본에 들어간다
+    history.set_bookmark(history.BookmarkBody(sessionId=A, on=True))
+    assert A in history.bookmarks()
+    assert A not in history._bookmarks_off()
+    # 웹 뷰어가 원본에 직접 다시 켜면(묘비는 남아 있어도) 켜진 것이다
+    history.set_bookmark(history.BookmarkBody(sessionId=A, on=False))
+    w("session-bookmarks.json", {A: 100.0})
+    assert A in history.bookmarks()
+    assert not glob.glob(os.path.join(TMP, "tmp-*.tmp"))

@@ -14,6 +14,7 @@ import json
 import os
 import socket
 import subprocess
+import sys
 import threading
 import time
 
@@ -37,7 +38,13 @@ def _config():
 CFG = _config()
 MACHINE = os.environ.get("CMR_MACHINE") or CFG.get("machine") or socket.gethostname().split(".")[0]
 # 이어가기는 터미널에 명령을 치는 일이다 — 기본은 off. off 가 아니어야(on) /resume 이 동작한다.
-SEND_MODE = os.environ.get("CMR_SEND") or CFG.get("send") or "off"
+SEND_MODE = str(os.environ.get("CMR_SEND") or CFG.get("send") or "off").strip().lower()
+if SEND_MODE != "on":
+    # 이 에이전트의 쓰기는 이어가기 하나라 off·on 만 있다. «allowlist» 나 오타를 on 으로 읽으면 열려 버린다
+    # → on 이 아닌 값은 모두 off 로 닫는다(관제실 에이전트의 allowlist 모드는 여기 없다).
+    if SEND_MODE != "off":
+        print(f"CMR_SEND={SEND_MODE!r} 은 이 에이전트가 모르는 값이라 off 로 둡니다(off·on)", file=sys.stderr)
+    SEND_MODE = "off"
 if CFG.get("hand_lib") and not os.environ.get("CMR_HAND_LIB"):
     os.environ["CMR_HAND_LIB"] = CFG["hand_lib"]
 
@@ -130,7 +137,7 @@ class ResumeBody(BaseModel):
 
 @app.post(API + "/history/sessions/{sid}/resume")
 def resume(sid: str, body: ResumeBody):
-    if SEND_MODE == "off":
+    if SEND_MODE != "on":
         raise HTTPException(403, "이어가기가 꺼져 있습니다(CMR_SEND=on 또는 config.json 의 \"send\": \"on\")")
     if not cmux_bridge.ENABLED:
         raise HTTPException(501, cmux_bridge.ERROR)
